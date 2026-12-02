@@ -62,7 +62,7 @@ import today.bonfire.oss.bth4j.spi.TaskPage;
 import today.bonfire.oss.bth4j.spi.TaskRecord;
 
 /**
- * {@link FullStore} on PostgreSQL (16 or newer, 17 or newer recommended, tested on 18): one row per task in
+ * {@link FullStore} on PostgreSQL (16 or newer, 17 or newer recommended, tested on 19): one row per task in
  * {@code <namespace>_task} with a state column, name registries in
  * {@code <namespace>_queue} and {@code <namespace>_type}, runners in {@code <namespace>_worker}, recurring
  * definitions in {@code <namespace>_schedule}. Each transition's check and writes commit together: claims use
