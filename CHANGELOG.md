@@ -11,6 +11,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `bth4j-redis` depends on Jedis 8.1.0 (`today.bonfire.oss:jedis`, was 8.0.2). The store sends the same commands. A client on RESP3 now asks the server at connect to send maintenance notifications, and relaxes its timeouts or moves to another endpoint when the server announces maintenance; this is Jedis's default. Jedis also picks RESP3 by default when the server supports it, as Redis 7.4 or newer and Valkey 9 or newer do, so a client built without a protocol setting, as in the README, does this too. `RedisClient.builder().maintenanceNotifications(MaintenanceNotificationsConfig.DISABLED)` turns it off, and a client built with `.resp2()` never asks.
 - The integration tests run on Redis 8.12, Valkey 9.2.1 and PostgreSQL 19 (were Redis 8.10, Valkey 9.1.3 and PostgreSQL 18). The supported versions are unchanged.
+- The tests use the PostgreSQL JDBC driver 42.7.15 (was 42.7.14). The application supplies the driver; 42.7.15 fixes several security issues in the driver, so use it or newer.
+- `bth4j-micrometer` is tested on `micrometer-core` 1.18.0 (was 1.17.2) and still needs 1.17 or newer.
 
 ## [5.0.0] - 2026-11-17
 
