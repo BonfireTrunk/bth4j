@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- `bth4j-redis` depends on Jedis 8.1.0 (`today.bonfire.oss:jedis`, was 8.0.2). The store sends the same commands. A client on RESP3 now asks the server at connect to send maintenance notifications, and relaxes its timeouts or moves to another endpoint when the server announces maintenance; this is Jedis's default. Jedis also picks RESP3 by default when the server supports it, as Redis 7.4 or newer and Valkey 9 or newer do, so a client built without a protocol setting, as in the README, does this too. `RedisClient.builder().maintenanceNotifications(MaintenanceNotificationsConfig.DISABLED)` turns it off, and a client built with `.resp2()` never asks.
+
 ## [5.0.0] - 2026-11-17
 
 ### Added
