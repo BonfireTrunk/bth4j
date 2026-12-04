@@ -86,8 +86,8 @@ The integration tests of the store modules start containers with Testcontainers.
 
 | Store | How the tests run |
 |---|---|
-| Redis | By default against `redis:8.10-alpine`. `./mvnw -pl bth4j-redis -am verify -Pvalkey` runs the suite against `valkey/valkey:9.1.3-alpine`. |
-| PostgreSQL | By default against `postgres:18-alpine`. |
+| Redis | By default against `redis:8.12-alpine`. `./mvnw -pl bth4j-redis -am verify -Pvalkey` runs the suite against `valkey/valkey:9.2.1-alpine`. |
+| PostgreSQL | By default against `postgres:19-alpine`. |
 | Other images | `-Dbth4j.redis.image=...` or `-Dbth4j.postgres.image=...` selects any other image. |
 | SQLite | No Docker needed. The tests run in the `test` phase on a database file in a temporary directory. |
 

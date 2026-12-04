@@ -7,7 +7,7 @@
     <parent>
         <groupId>today.bonfire.oss</groupId>
         <artifactId>bth4j-parent</artifactId>
-        <version>5.0.0</version>
+        <version>5.0.1-SNAPSHOT</version>
     </parent>
 
     <artifactId>bth4j-redis</artifactId>
@@ -18,7 +18,7 @@
 
     <properties>
         <module.name>bonfire.oss.bth4j.redis</module.name>
-        <bth4j.redis.image>redis:8.10-alpine</bth4j.redis.image>
+        <bth4j.redis.image>redis:8.12-alpine</bth4j.redis.image>
     </properties>
 
     <dependencies>
@@ -67,7 +67,7 @@
         <profile>
             <id>valkey</id>
             <properties>
-                <bth4j.redis.image>valkey/valkey:9.1.3-alpine</bth4j.redis.image>
+                <bth4j.redis.image>valkey/valkey:9.2.1-alpine</bth4j.redis.image>
             </properties>
         </profile>
     </profiles>

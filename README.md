@@ -211,8 +211,8 @@ jedis.close();
 | Component | Supported | Tested on |
 |---|---|---|
 | Java | 21 or later | |
-| Redis | Redis 7.4 or newer, or Valkey 9 or newer | standalone Redis 8.10 and Valkey 9.1.3; Redis Cluster is not tested (see [Redis Cluster](docs/stores/redis.md#redis-cluster)) |
-| PostgreSQL | 16 or newer, 17 or newer recommended | 18 |
+| Redis | Redis 7.4 or newer, or Valkey 9 or newer | standalone Redis 8.12 and Valkey 9.2.1; Redis Cluster is not tested (see [Redis Cluster](docs/stores/redis.md#redis-cluster)) |
+| PostgreSQL | 16 or newer, 17 or newer recommended | 19 |
 | SQLite | 3.45 or newer in WAL mode, latest recommended | 3.54 |
 
 ## Limitations

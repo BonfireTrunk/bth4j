@@ -7,12 +7,12 @@
     <parent>
         <groupId>today.bonfire.oss</groupId>
         <artifactId>bonfire-oss-parent</artifactId>
-        <version>2.2.1</version>
+        <version>2.2.2</version>
     </parent>
 
     <groupId>today.bonfire.oss</groupId>
     <artifactId>bth4j-parent</artifactId>
-    <version>5.0.0</version>
+    <version>5.0.1-SNAPSHOT</version>
     <packaging>pom</packaging>
 
     <modules>
@@ -28,12 +28,12 @@
 
     <properties>
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
-        <jedis.version>8.0.2</jedis.version>
+        <jedis.version>8.1.0</jedis.version>
         <cron-utils.version>9.2.1</cron-utils.version>
         <fastjson2.version>2.0.66</fastjson2.version>
-        <postgresql.version>42.7.14</postgresql.version>
+        <postgresql.version>42.7.15</postgresql.version>
         <sqlite-jdbc.version>3.54.1.0</sqlite-jdbc.version>
-        <micrometer.version>1.17.2</micrometer.version>
+        <micrometer.version>1.18.0</micrometer.version>
         <hikaricp.version>7.1.0</hikaricp.version>
         <maven.test.redirectTestOutputToFile>true</maven.test.redirectTestOutputToFile>
     </properties>

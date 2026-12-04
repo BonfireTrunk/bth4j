@@ -27,7 +27,8 @@ Runners with the same namespace on the same database share the work.
 | Item | Requirement |
 |---|---|
 | Module | `bth4j-postgres`, which uses only `java.sql`. The application supplies the JDBC driver and a pooled `DataSource`. |
-| PostgreSQL | 16 or newer is supported, 17 or newer recommended. The tests run on 18. |
+| PostgreSQL | 16 or newer is supported, 17 or newer recommended. The tests run on 19. |
+| JDBC driver | The tests use the PostgreSQL JDBC driver (pgjdbc) 42.7.15. Use 42.7.15 or newer: it fixes security issues that every older version has. |
 | Isolation level | The store runs at the connection's isolation level. It is written for READ COMMITTED, PostgreSQL's default. |
 | Namespace | Lower case letters, digits and underscores, starting with a letter, at most 41 characters |
 | Schema version | 4, stored in `<namespace>_meta`. `init` refuses tables with another version, which includes every table set written by bth4j 4.x or older; there is no migration. Start with a new namespace or drop the tables. |

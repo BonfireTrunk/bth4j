@@ -235,7 +235,7 @@ Both results come from `InspectionStore.queuedByType()` at the time of that read
 
 ## Metrics
 
-`bth4j-micrometer` needs `micrometer-core` 1.17 or newer on the classpath (tested on 1.17.2). Register the observer for events and bind the gauges for state:
+`bth4j-micrometer` needs `micrometer-core` 1.17 or newer on the classpath (tested on 1.18.0). Register the observer for events and bind the gauges for state:
 
 ```java
 MeterRegistry registry = ...;                      // your Micrometer registry
