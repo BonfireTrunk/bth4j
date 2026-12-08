@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- `bth4j-core` no longer depends on commons-lang3; its runtime dependencies are cron-utils and slf4j-api. An application that used commons-lang3 only through bth4j declares it itself.
+
 ## [5.0.1] - 2026-12-04
 
 ### Changed

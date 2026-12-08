@@ -3,7 +3,7 @@ package today.bonfire.oss.bth4j;
 import java.io.PrintWriter;
 import java.io.StringWriter;
 import java.time.Instant;
-import org.apache.commons.lang3.StringUtils;
+import java.util.Objects;
 import today.bonfire.oss.bth4j.exceptions.RedactedFailure;
 
 /** Builds every record, event payload and log text that is derived from a processor's exception. */
@@ -23,8 +23,13 @@ final class Failures {
                 attempt,
                 at,
                 e.getClass().getName(),
-                StoredText.clean(StringUtils.abbreviate(StringUtils.defaultString(e.getMessage()), MAX_MESSAGE)),
-                StoredText.clean(StringUtils.abbreviate(w.toString(), MAX_STACK)));
+                StoredText.clean(abbreviate(Objects.requireNonNullElse(e.getMessage(), ""), MAX_MESSAGE)),
+                StoredText.clean(abbreviate(w.toString(), MAX_STACK)));
+    }
+
+    /** @return the text, or its first {@code max - 3} characters followed by "..." when it is longer than max */
+    static String abbreviate(String text, int max) {
+        return text.length() <= max ? text : text.substring(0, max - 3) + "...";
     }
 
     /** An error the JVM cannot recover from: it is rethrown after it has been recorded. A stack overflow is not. */

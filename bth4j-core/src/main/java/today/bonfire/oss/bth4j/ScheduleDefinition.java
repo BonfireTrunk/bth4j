@@ -2,7 +2,6 @@ package today.bonfire.oss.bth4j;
 
 import java.time.Duration;
 import java.time.ZoneId;
-import org.apache.commons.lang3.StringUtils;
 import today.bonfire.oss.bth4j.exceptions.TaskValidationException;
 
 /**
@@ -39,14 +38,14 @@ public record ScheduleDefinition<T>(
     public static final Duration MIN_FIXED_DELAY = Duration.ofSeconds(1);
 
     public ScheduleDefinition {
-        if (StringUtils.isBlank(id) || id.length() > 128) {
+        if (id == null || id.isBlank() || id.length() > 128) {
             throw new TaskValidationException("schedule id must be 1 to 128 characters");
         }
         StoredText.require("schedule id", id);
         TaskRequest.requireAccount(account);
         if (type == null) throw new TaskValidationException("type is required");
         // a blank cron is no cron: stored as text it would differ from the same definition given with null
-        if (StringUtils.isBlank(cron)) cron = null;
+        if (cron == null || cron.isBlank()) cron = null;
         if ((cron == null) == (fixedDelay == null)) {
             throw new TaskValidationException("exactly one of cron and fixedDelay is required");
         }

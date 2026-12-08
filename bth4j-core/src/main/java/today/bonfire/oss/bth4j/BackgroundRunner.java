@@ -16,8 +16,6 @@ import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.locks.ReentrantLock;
-import org.apache.commons.lang3.ObjectUtils;
-import org.apache.commons.lang3.StringUtils;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import today.bonfire.oss.bth4j.common.JsonMapper;
@@ -732,7 +730,7 @@ public final class BackgroundRunner implements AutoCloseable {
          * slots between the queues by weight and cap, still in one store call.
          */
         public Builder addQueuePolicy(String name, QueuePolicy policy) {
-            if (StringUtils.isBlank(name)) throw new TaskConfigurationException("queue name cannot be blank");
+            if (name == null || name.isBlank()) throw new TaskConfigurationException("queue name cannot be blank");
             if (policy == null) throw new TaskConfigurationException("policy cannot be null");
             this.queuePolicies.put(name, policy);
             return this;
@@ -755,7 +753,7 @@ public final class BackgroundRunner implements AutoCloseable {
 
         /** Identifies this process in the runner registry. Default is the JVM name (pid@host). */
         public Builder runnerLabel(String label) {
-            if (StringUtils.isBlank(label) || label.length() > 128) {
+            if (label == null || label.isBlank() || label.length() > 128) {
                 throw new TaskConfigurationException("runnerLabel must be 1 to 128 characters");
             }
             if (!StoredText.storable(label)) throw new TaskConfigurationException("runnerLabel contains U+0000");
@@ -764,7 +762,7 @@ public final class BackgroundRunner implements AutoCloseable {
         }
 
         public Builder threadGroupName(String threadGroupName) {
-            if (StringUtils.isBlank(threadGroupName))
+            if (threadGroupName == null || threadGroupName.isBlank())
                 throw new TaskConfigurationException("threadGroupName cannot be blank");
             this.threadGroupName = threadGroupName;
             return this;
@@ -960,7 +958,7 @@ public final class BackgroundRunner implements AutoCloseable {
          * {@link QueuePolicy} every queue counts once and the weights set the shares.
          */
         public Builder processQueues(List<String> queuesToProcess) {
-            if (ObjectUtils.isEmpty(queuesToProcess)) {
+            if (queuesToProcess == null || queuesToProcess.isEmpty()) {
                 throw new TaskConfigurationException("queues to process cannot be empty");
             }
             for (var queue : queuesToProcess) {

@@ -2,7 +2,6 @@ package today.bonfire.oss.bth4j;
 
 import java.util.List;
 import java.util.Set;
-import org.apache.commons.lang3.StringUtils;
 import today.bonfire.oss.bth4j.exceptions.TaskConfigurationException;
 import today.bonfire.oss.bth4j.exceptions.TaskValidationException;
 
@@ -32,7 +31,7 @@ final class QueuesHolder {
 
     /** @throws TaskConfigurationException when the name is blank, longer than 128 characters or holds U+0000 */
     static void requireName(String name) {
-        if (StringUtils.isBlank(name) || name.length() > MAX_NAME_LENGTH) {
+        if (name == null || name.isBlank() || name.length() > MAX_NAME_LENGTH) {
             throw new TaskConfigurationException("Queue names must be 1 to " + MAX_NAME_LENGTH + " characters");
         }
         if (!StoredText.storable(name)) throw new TaskConfigurationException("Queue name contains U+0000");
@@ -43,7 +42,7 @@ final class QueuesHolder {
      * @throws TaskValidationException if the queue is not one of the available queues
      */
     String validQueue(String queueName) {
-        if (StringUtils.isBlank(queueName)) {
+        if (queueName == null || queueName.isBlank()) {
             return defaultQueue;
         }
         if (availableQueues.contains(queueName)) {
