@@ -48,6 +48,7 @@ The namespace prefixes every key and carries the Redis Cluster hash tag, so all 
 | `schedules(afterId, limit)` | One `ZRANGE crondefs <min> + BYLEX LIMIT 0 limit` (`min` is `-`, or `(` and the id after which the page starts), then the hashes of that page in one pipeline: 101 commands in 2 round trips for a page of 100, whatever the number of schedules. A schedule deleted between the two reads leaves a gap, which one more such pair of reads fills from behind it, so a page below the limit always means the end of the listing. `nextFireTimes()` reads all ids with one `ZRANGE 0 -1` and every hash, as many commands as there are schedules plus one. |
 | Removing a task whose unique key window is open | Leaves only a key string, which expires at the end of the window. |
 | Runner registration | Sets `accepting` to 1. |
+| `pauseQueue(id, true)` | One script that adds the id to the `paused` set only when a queue is registered under it. |
 | Runner heartbeat | One script atomically updates the runner's time, running count and accepting flag. It also writes the hash of a removed runner again, with its label, queues and types. |
 
 How the store answers a resent enqueue:
@@ -85,6 +86,10 @@ The defaults differ by product:
 | Self-hosted Redis or Valkey | `noeviction` |
 
 When the connection may not run `INFO` (an ACL without `+info`, a renamed command) or the reply has no `maxmemory_policy`, `init` logs a warning to `Loggers.REDIS_STORE` and starts without the check. PostgreSQL and SQLite never remove data on their own.
+
+### Damaged schedule or runner records
+
+A schedule definition or a runner record is a hash that only bth4j writes. If one is edited by hand or damaged, so that a field it reads cannot be read, the store leaves it out and reads on: the check for due schedules still finds every other due schedule, the schedule listings and `nextFireTimes()` still fill their pages, and the runners list still shows the other runners. The store logs one warning per schedule or runner id to `Loggers.REDIS_STORE`, naming the id but not the value. Reading that one schedule with `schedule(id)` fails with an `IllegalStateException`. Repair or delete the hash to bring the schedule back. PostgreSQL and SQLite keep these fields in typed columns.
 
 ### Claims behind tasks past `startBy`
 
