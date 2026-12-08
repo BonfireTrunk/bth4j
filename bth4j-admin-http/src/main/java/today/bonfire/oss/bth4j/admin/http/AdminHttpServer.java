@@ -549,9 +549,8 @@ public final class AdminHttpServer implements AutoCloseable {
     }
 
     /**
-     * A browser names where a request comes from in {@code Sec-Fetch-Site}. A sign-in from a page on another
-     * site, other than a listed CORS origin, would sign the browser in to an account the page chose. A client
-     * that is not a browser sends no such header.
+     * A browser names where a request comes from in {@code Sec-Fetch-Site}. Only a listed CORS origin may sign in
+     * from a page on another site. A client that is not a browser sends no such header.
      */
     private boolean crossSite(HttpExchange ex) {
         var site = ex.getRequestHeaders().getFirst("Sec-Fetch-Site");
@@ -835,10 +834,7 @@ public final class AdminHttpServer implements AutoCloseable {
         throw new HttpError(400, "a JSON object is required");
     }
 
-    /**
-     * A form a page on another site submits can carry a JSON text, but only as text/plain or a form type; a
-     * request with application/json from another origin needs a CORS preflight, which only listed origins pass.
-     */
+    /** A request with application/json from another origin needs a CORS preflight, which only listed origins pass. */
     private static boolean isJson(String contentType) {
         if (contentType == null) return false;
         var semicolon = contentType.indexOf(';');

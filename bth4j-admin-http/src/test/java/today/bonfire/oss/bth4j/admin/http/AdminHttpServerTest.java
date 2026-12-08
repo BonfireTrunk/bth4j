@@ -2129,18 +2129,16 @@ class AdminHttpServerTest {
     // ---- request rules of 5.0.2 -------------------------------------------------------------------------
 
     @Test
-    void aSignInFormFromAnotherSiteCannotSignTheBrowserIn() throws Exception {
+    void aSignInBodyThatIsNotSentAsJsonIsRefused() throws Exception {
         start();
-        // what <form enctype="text/plain"> with the name {"user":"alice","password":"s3cret","x":" and the value "}
-        // sends: valid JSON, but as text/plain, which a browser sends to any site without asking
-        var formBody = "{\"user\":\"alice\",\"password\":\"s3cret\",\"x\":\"=\"}\r\n";
+        var jsonText = "{\"user\":\"alice\",\"password\":\"s3cret\",\"x\":\"=\"}\r\n";
 
         for (var type : List.of("text/plain", "application/x-www-form-urlencoded", "multipart/form-data; boundary=x")) {
-            var res = send("POST", "/api/v1/session", null, formBody, "Content-Type", type);
+            var res = send("POST", "/api/v1/session", null, jsonText, "Content-Type", type);
             assertThat(res.statusCode()).as(type).isEqualTo(415);
             assertThat(res.headers().firstValue("Set-Cookie")).as(type).isEmpty();
         }
-        assertThat(send("POST", "/api/v1/session", null, formBody, "Content-Type", "Application/JSON; charset=utf-8")
+        assertThat(send("POST", "/api/v1/session", null, jsonText, "Content-Type", "Application/JSON; charset=utf-8")
                         .statusCode())
                 .isEqualTo(200);
     }

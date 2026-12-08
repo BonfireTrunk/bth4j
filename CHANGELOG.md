@@ -20,7 +20,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
-- Admin HTTP: a request body must be sent with `Content-Type: application/json`, the sign-in included; other types answer 415. A page on another web site could post a form whose `text/plain` body is valid JSON, which a browser sends without asking the server first, and so sign the visitor's browser in to an account the page chose. A sign-in that a browser marks as sent from a page on another site (`Sec-Fetch-Site`) is refused with 403 unless its origin was added with `addCorsOrigin`. The dashboard already sent JSON. A script or tool that posts a body without the header must add it.
+- Admin HTTP: a request body must be sent with `Content-Type: application/json`, the sign-in included; other types answer 415. A sign-in that a browser marks as sent from a page on another site (`Sec-Fetch-Site`) is refused with 403 unless its origin was added with `addCorsOrigin`. The dashboard already sent JSON. A script or tool that posts a body without the header must add it.
 - Admin HTTP: `addCorsOrigin` refuses `*` and `null` with a `TaskConfigurationException`. `null` is the origin of any sandboxed page, and the answers allow credentials, so a listed `null` let such a page call the API as the signed-in user. `*` never matched a request.
 - Admin HTTP: every answer carries `Referrer-Policy: no-referrer`.
 

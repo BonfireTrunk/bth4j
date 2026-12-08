@@ -201,7 +201,7 @@ Pass the password from the environment or a secret store, as the example above d
 
 A client signs in with `POST /api/v1/session` and `{"user", "password"}`. The reply sets the `bth4j_session` cookie and carries a CSRF token. The client sends the token as `X-CSRF-Token` on every POST and DELETE. `GET /api/v1/me` returns the token again, so a second browser tab that shares the cookie can ask for it.
 
-Every request with a body, the sign-in included, sends it as JSON with `Content-Type: application/json`; other types answer 415. A form on another web site can post JSON text only as `text/plain` or a form type, which a browser sends without asking the server first, so this rule stops such a form from signing the visitor's browser in to an account the site chose. A browser also marks a sign-in sent from a page on another site (`Sec-Fetch-Site: cross-site` or `same-site`); the server refuses it with 403 unless the page's origin was added with `addCorsOrigin`. Clients that are not browsers send no such header and are not affected.
+Every request with a body, the sign-in included, sends it as JSON with `Content-Type: application/json`; other types answer 415. A browser marks a sign-in sent from a page on another site (`Sec-Fetch-Site: cross-site` or `same-site`); the server refuses it with 403 unless the page's origin was added with `addCorsOrigin`. Clients that are not browsers send no such header and are not affected.
 
 ```mermaid
 sequenceDiagram
