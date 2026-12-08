@@ -25,22 +25,30 @@ class RequestLimitsTest {
 
     @Test
     void aDeadlineThatFiresBeforeTheRequestIsMarkedReadIsReportedAndItsInterruptEndsWithTheExchange() throws Exception {
-        limits = new RequestLimits(pool, Duration.ofMillis(50), 4);
-        var inTime = new AtomicReference<Boolean>();
+        var leftOver = new AtomicReference<Boolean>();
         var done = new CountDownLatch(1);
+        // a pool clears the flag before its next task, so it is read on the same task, right after the exchange
+        java.util.concurrent.Executor recording = task -> pool.execute(() -> {
+            try {
+                task.run();
+            } finally {
+                leftOver.set(Thread.currentThread().isInterrupted());
+                done.countDown();
+            }
+        });
+        limits = new RequestLimits(recording, Duration.ofMillis(50), 4);
+        var inTime = new AtomicReference<Boolean>();
 
         limits.execute(() -> {
             var until = System.nanoTime() + Duration.ofSeconds(5).toNanos();
             // busy, not blocked in I/O: the interrupt only sets the flag, as when the body was read just in time
             while (!RequestLimits.expired() && System.nanoTime() < until) Thread.onSpinWait();
             inTime.set(RequestLimits.requestRead());
-            done.countDown();
         });
 
         assertThat(done.await(5, TimeUnit.SECONDS)).isTrue();
         assertThat(inTime.get()).isFalse();
-        assertThat(pool.submit(() -> Thread.currentThread().isInterrupted()).get(5, TimeUnit.SECONDS))
-                .isFalse();
+        assertThat(leftOver.get()).isFalse();
     }
 
     @Test
