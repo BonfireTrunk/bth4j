@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Admin HTTP: `AdminHttpServer.Builder.clientTimeout(Duration)` and `maxConcurrentRequests(int)`. A client has 10 seconds by default to send its request, and again to take the answer, or it loses its connection; the time the server spends on the store is not counted. The server works on at most 64 requests at once by default and closes the connection of a request past that. Before, the JDK server waited for a request without a time limit on a virtual thread per connection, so a client that sent its request very slowly on many connections could hold threads and connections without bound.
+
+### Security
+
+- Admin HTTP: a request body must be sent with `Content-Type: application/json`, the sign-in included; other types answer 415. A page on another web site could post a form whose `text/plain` body is valid JSON, which a browser sends without asking the server first, and so sign the visitor's browser in to an account the page chose. A sign-in that a browser marks as sent from a page on another site (`Sec-Fetch-Site`) is refused with 403 unless its origin was added with `addCorsOrigin`. The dashboard already sent JSON. A script or tool that posts a body without the header must add it.
+- Admin HTTP: `addCorsOrigin` refuses `*` and `null` with a `TaskConfigurationException`. `null` is the origin of any sandboxed page, and the answers allow credentials, so a listed `null` let such a page call the API as the signed-in user. `*` never matched a request.
+- Admin HTTP: every answer carries `Referrer-Policy: no-referrer`.
+
 ### Changed
 
 - `bth4j-core` no longer depends on commons-lang3; its runtime dependencies are cron-utils and slf4j-api. An application that used commons-lang3 only through bth4j declares it itself.

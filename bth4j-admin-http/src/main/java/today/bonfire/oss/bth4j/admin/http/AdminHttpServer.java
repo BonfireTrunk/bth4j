@@ -69,6 +69,7 @@ public final class AdminHttpServer implements AutoCloseable {
     private static final String COOKIE = "bth4j_session";
     private static final String CSRF_HEADER = "X-CSRF-Token";
     private static final int MAX_BODY = 64 * 1024;
+    private static final String BODY = "bth4j.body";
     private static final int MAX_SESSIONS = 1000;
     private static final int DEFAULT_LIMIT = 50;
     private static final int SCHEDULES_LIMIT = 100;
@@ -95,6 +96,8 @@ public final class AdminHttpServer implements AutoCloseable {
     private final SSLContext ssl;
     private final Executor executor;
     private final boolean ownExecutor;
+    private final RequestLimits limits;
+    private final Duration clientTimeout;
     private final Sessions sessions;
     private final LoginThrottle addressThrottle;
     private final LoginThrottle userThrottle;
@@ -125,6 +128,8 @@ public final class AdminHttpServer implements AutoCloseable {
         this.secureCookie = b.secureCookie != null ? b.secureCookie : b.ssl != null;
         this.ownExecutor = b.executor == null;
         this.executor = ownExecutor ? Executors.newVirtualThreadPerTaskExecutor() : b.executor;
+        this.clientTimeout = b.clientTimeout;
+        this.limits = new RequestLimits(executor, b.clientTimeout, b.maxConcurrentRequests);
         this.sessions = new Sessions(b.clock, b.sessionTtl, MAX_SESSIONS);
         this.addressThrottle = new LoginThrottle(b.clock, Set.of(), b.loginThrottleCapacity);
         this.userThrottle = new LoginThrottle(
@@ -169,7 +174,7 @@ public final class AdminHttpServer implements AutoCloseable {
                 throw new UncheckedIOException("Cannot bind the admin HTTP server to " + host + ':' + requestedPort, e);
             }
             server.createContext("/", this::handle);
-            server.setExecutor(executor);
+            server.setExecutor(limits);
             server.start();
             log.info(
                     "Admin HTTP server listening on {}://{}:{}",
@@ -199,6 +204,7 @@ public final class AdminHttpServer implements AutoCloseable {
             if (ownExecutor) {
                 ((ExecutorService) executor).shutdown();
             }
+            limits.shutdown();
             log.info("Admin HTTP server stopped");
         } finally {
             lifecycle.unlock();
@@ -227,7 +233,16 @@ public final class AdminHttpServer implements AutoCloseable {
     private void handle(HttpExchange ex) throws IOException {
         var actor = new Sessions.Session[1];
         try {
+            try {
+                ex.setAttribute(BODY, ex.getRequestBody().readNBytes(MAX_BODY + 1));
+            } catch (IOException e) {
+                if (!RequestLimits.expired()) throw e;
+                log.debug("Admin request dropped: the client did not send it within {}", clientTimeout);
+                return;
+            }
+            RequestLimits.requestRead();
             ex.getResponseHeaders().set("X-Content-Type-Options", "nosniff");
+            ex.getResponseHeaders().set("Referrer-Policy", "no-referrer");
             var origin = applyCors(ex);
             var method = ex.getRequestMethod();
             var path = ex.getRequestURI().getRawPath();
@@ -278,6 +293,7 @@ public final class AdminHttpServer implements AutoCloseable {
                         actor[0].role(),
                         ex.getResponseCode());
             }
+            RequestLimits.responding();
             ex.close();
         }
     }
@@ -322,7 +338,7 @@ public final class AdminHttpServer implements AutoCloseable {
             h.set("Access-Control-Allow-Headers", "Content-Type, X-CSRF-Token");
             h.set("Access-Control-Max-Age", "600");
         }
-        ex.sendResponseHeaders(204, -1);
+        respond(ex, 204, -1);
     }
 
     /** @param actor receives the session of a request that asks for a change, for the security log */
@@ -461,7 +477,7 @@ public final class AdminHttpServer implements AutoCloseable {
         if (health.isPresent()) {
             sendJson(ex, 200, Views.health(health.get()));
         } else {
-            ex.sendResponseHeaders(204, -1);
+            respond(ex, 204, -1);
         }
     }
 
@@ -471,6 +487,10 @@ public final class AdminHttpServer implements AutoCloseable {
 
     private void login(HttpExchange ex) throws IOException {
         var client = clientAddress(ex);
+        if (crossSite(ex)) {
+            securityLog("Admin sign-in refused, sent by a page on another site, from {}", client.getHostAddress());
+            throw new HttpError(403, "a sign-in from a page on another site is refused");
+        }
         var address = HexFormat.of().formatHex(digest(throttleKeySalt, ClientAddress.throttleKey(client)));
         var wait = addressThrottle.attempt(address);
         if (wait > 0) {
@@ -519,6 +539,18 @@ public final class AdminHttpServer implements AutoCloseable {
                         name,
                         "role",
                         user.role().name()));
+    }
+
+    /**
+     * A browser names where a request comes from in {@code Sec-Fetch-Site}. A sign-in from a page on another
+     * site, other than a listed CORS origin, would sign the browser in to an account the page chose. A client
+     * that is not a browser sends no such header.
+     */
+    private boolean crossSite(HttpExchange ex) {
+        var site = ex.getRequestHeaders().getFirst("Sec-Fetch-Site");
+        if (site == null || site.equals("same-origin") || site.equals("none")) return false;
+        var origin = ex.getRequestHeaders().getFirst("Origin");
+        return origin == null || !corsOrigins.contains(origin);
     }
 
     private static HttpError tooManyLogins(HttpExchange ex, long waitMillis) {
@@ -775,8 +807,11 @@ public final class AdminHttpServer implements AutoCloseable {
     }
 
     @SuppressWarnings("unchecked")
-    private static Map<String, Object> readObject(HttpExchange ex) throws IOException {
-        var bytes = ex.getRequestBody().readNBytes(MAX_BODY + 1);
+    private static Map<String, Object> readObject(HttpExchange ex) {
+        if (!isJson(ex.getRequestHeaders().getFirst("Content-Type"))) {
+            throw new HttpError(415, "the request body must be JSON, sent with Content-Type: application/json");
+        }
+        var bytes = (byte[]) ex.getAttribute(BODY);
         if (bytes.length > MAX_BODY) {
             throw new HttpError(400, "request body too large");
         }
@@ -788,6 +823,17 @@ public final class AdminHttpServer implements AutoCloseable {
             throw new HttpError(400, "malformed JSON");
         }
         throw new HttpError(400, "a JSON object is required");
+    }
+
+    /**
+     * A form a page on another site submits can carry a JSON text, but only as text/plain or a form type; a
+     * request with application/json from another origin needs a CORS preflight, which only listed origins pass.
+     */
+    private static boolean isJson(String contentType) {
+        if (contentType == null) return false;
+        var semicolon = contentType.indexOf(';');
+        var type = (semicolon < 0 ? contentType : contentType.substring(0, semicolon)).strip();
+        return type.equalsIgnoreCase("application/json");
     }
 
     private static List<String> segments(String rest) {
@@ -848,11 +894,11 @@ public final class AdminHttpServer implements AutoCloseable {
         }
         h.set("ETag", resource.etag());
         if (resource.matches(ex.getRequestHeaders().getFirst("If-None-Match"))) {
-            ex.sendResponseHeaders(304, -1);
+            respond(ex, 304, -1);
             return;
         }
         var body = resource.body();
-        ex.sendResponseHeaders(200, body.length);
+        respond(ex, 200, body.length);
         ex.getResponseBody().write(body);
     }
 
@@ -861,8 +907,14 @@ public final class AdminHttpServer implements AutoCloseable {
         var h = ex.getResponseHeaders();
         h.set("Content-Type", "application/json; charset=utf-8");
         h.set("Cache-Control", "no-store");
-        ex.sendResponseHeaders(status, bytes.length);
+        respond(ex, status, bytes.length);
         ex.getResponseBody().write(bytes);
+    }
+
+    /** Starts the response; from here the client has the client timeout to take it. */
+    private static void respond(HttpExchange ex, int status, long length) throws IOException {
+        RequestLimits.responding();
+        ex.sendResponseHeaders(status, length);
     }
 
     private static byte[] randomBytes() {
@@ -894,6 +946,8 @@ public final class AdminHttpServer implements AutoCloseable {
         private Boolean secureCookie;
         private final List<String> trustedProxies = new ArrayList<>();
         private Executor executor;
+        private Duration clientTimeout = Duration.ofSeconds(10);
+        private int maxConcurrentRequests = 64;
         private Clock clock = Clock.systemUTC();
         private int loginThrottleCapacity = LoginThrottle.DEFAULT_CAPACITY;
 
@@ -943,9 +997,18 @@ public final class AdminHttpServer implements AutoCloseable {
             return this;
         }
 
-        /** Adds an origin, such as {@code https://admin.example.com}, that may call the API from a browser. */
+        /**
+         * Adds an origin, such as {@code https://admin.example.com}, that may call the API from a browser.
+         *
+         * @throws TaskConfigurationException when it is blank, {@code *} or {@code null}: the answers allow
+         *     credentials, so every origin must be named, and {@code null} is the origin of any sandboxed page
+         */
         public Builder addCorsOrigin(String origin) {
             if (origin == null || origin.isBlank()) throw new TaskConfigurationException("origin is required");
+            if (origin.strip().equals("*") || origin.strip().equalsIgnoreCase("null")) {
+                throw new TaskConfigurationException(
+                        "origin must name one site, such as https://admin.example.com; * and null are not allowed");
+            }
             corsOrigins.add(origin);
             return this;
         }
@@ -989,6 +1052,24 @@ public final class AdminHttpServer implements AutoCloseable {
             return this;
         }
 
+        /**
+         * How long a client may take to send its request, and again to take the answer; the default is 10 seconds.
+         * A client that is slower loses its connection. The time the server spends on the store is not counted.
+         */
+        public Builder clientTimeout(Duration timeout) {
+            this.clientTimeout = timeout;
+            return this;
+        }
+
+        /**
+         * How many requests the server works on at once; the default is 64. The connection of a request past the
+         * limit is closed at once, so slow clients cannot take a thread each without bound.
+         */
+        public Builder maxConcurrentRequests(int max) {
+            this.maxConcurrentRequests = max;
+            return this;
+        }
+
         Builder clock(Clock clock) {
             this.clock = clock;
             return this;
@@ -999,7 +1080,10 @@ public final class AdminHttpServer implements AutoCloseable {
             return this;
         }
 
-        /** @throws TaskConfigurationException when the admin operations or all users are missing */
+        /**
+         * @throws TaskConfigurationException when the admin operations or all users are missing, or a setting is out
+         *     of range
+         */
         public AdminHttpServer build() {
             if (admin == null) {
                 throw new TaskConfigurationException("admin(AdminOps) is required");
@@ -1012,6 +1096,12 @@ public final class AdminHttpServer implements AutoCloseable {
             }
             if (sessionTtl.compareTo(Duration.ofSeconds(1)) < 0) {
                 throw new TaskConfigurationException("sessionTtl must be at least one second");
+            }
+            if (clientTimeout == null || clientTimeout.isZero() || clientTimeout.isNegative()) {
+                throw new TaskConfigurationException("clientTimeout must be positive");
+            }
+            if (maxConcurrentRequests < 1) {
+                throw new TaskConfigurationException("maxConcurrentRequests must be at least 1");
             }
             return new AdminHttpServer(this);
         }
