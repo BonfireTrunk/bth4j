@@ -63,10 +63,15 @@ final class RequestLimits implements Executor {
         }
     }
 
-    /** The request is read: the handler's own work, the store calls, is not timed. */
-    static void requestRead() {
+    /**
+     * The request is read: the handler's own work, the store calls, is not timed.
+     *
+     * @return false when the deadline fired first; the thread then carries the interrupt, so the request must be
+     *     dropped before it reaches the store
+     */
+    static boolean requestRead() {
         var deadline = CURRENT.get();
-        if (deadline != null) deadline.disarm();
+        return deadline == null || deadline.disarmInTime();
     }
 
     /** The response starts: it must be written before the timeout. */
@@ -110,6 +115,12 @@ final class RequestLimits implements Executor {
                 pending.cancel(false);
                 pending = null;
             }
+        }
+
+        /** @return false when the deadline fired before this call; no interrupt can follow once this returns */
+        synchronized boolean disarmInTime() {
+            disarm();
+            return !fired;
         }
 
         /** @return true when the deadline fired; no interrupt can follow once this returns */

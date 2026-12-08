@@ -871,6 +871,7 @@ public final class RedisTaskStore implements FullStore {
                     }
                 }
                 if (due.size() < asked) break;
+                // an entry that leaves the zset between pages shifts the rest: one may be missed until the next check
                 offset += due.size();
             }
             return out;
@@ -1353,6 +1354,7 @@ public final class RedisTaskStore implements FullStore {
                 var ids = jedis.zrange(keys.cron, offset, offset + asked - 1);
                 page.addAll(entries(ids, true));
                 if (ids.size() < asked) break;
+                // a listing, not a claim: an entry that moves between pages can be missed or shown twice
                 offset += ids.size();
             }
             return page;

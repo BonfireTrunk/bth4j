@@ -2287,6 +2287,34 @@ class AdminHttpServerTest {
     }
 
     @Test
+    void aClientThatDoesNotTakeTheAnswerLosesItsConnection() throws Exception {
+        var dir = Files.createDirectories(tmp.resolve("site"));
+        var size = 32 * 1024 * 1024;
+        Files.write(dir.resolve("big.js"), new byte[size]);
+        start(builder().staticDir(dir).clientTimeout(Duration.ofMillis(300)));
+
+        try (var socket = new Socket()) {
+            socket.setReceiveBufferSize(4096);
+            socket.connect(new java.net.InetSocketAddress("127.0.0.1", server.port()));
+            socket.setSoTimeout(5_000);
+            socket.getOutputStream()
+                    .write("GET /big.js HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n"
+                            .getBytes(StandardCharsets.US_ASCII));
+            Thread.sleep(1_000);
+
+            long received = 0;
+            try (var in = socket.getInputStream()) {
+                var buffer = new byte[65536];
+                for (int n; (n = in.read(buffer)) >= 0; ) received += n;
+            } catch (java.net.SocketException reset) {
+                // a reset is a cut connection too
+            }
+            assertThat(received).isLessThan(size);
+        }
+        assertThat(get("/api/v1/me", null).statusCode()).isEqualTo(401);
+    }
+
+    @Test
     void aStoreCallLongerThanTheClientTimeoutIsNotCut() throws Exception {
         start(builder().clientTimeout(Duration.ofMillis(200)));
         var viewer = viewer();

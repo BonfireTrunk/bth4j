@@ -240,7 +240,10 @@ public final class AdminHttpServer implements AutoCloseable {
                 log.debug("Admin request dropped: the client did not send it within {}", clientTimeout);
                 return;
             }
-            RequestLimits.requestRead();
+            if (!RequestLimits.requestRead()) {
+                log.debug("Admin request dropped: the client did not send it within {}", clientTimeout);
+                return;
+            }
             ex.getResponseHeaders().set("X-Content-Type-Options", "nosniff");
             ex.getResponseHeaders().set("Referrer-Policy", "no-referrer");
             var origin = applyCors(ex);
@@ -273,6 +276,10 @@ public final class AdminHttpServer implements AutoCloseable {
             body.put("code", "UNREADABLE_TASK");
             sendJson(ex, 422, body);
         } catch (Exception e) {
+            if (RequestLimits.expired()) {
+                log.debug("Admin request dropped: the client did not take the answer within {}", clientTimeout);
+                return;
+            }
             log.error(
                     "Admin request {} {} failed",
                     ex.getRequestMethod(),
@@ -320,7 +327,7 @@ public final class AdminHttpServer implements AutoCloseable {
 
     private String applyCors(HttpExchange ex) {
         var origin = ex.getRequestHeaders().getFirst("Origin");
-        if (origin == null || !corsOrigins.contains(origin)) {
+        if (!listedOrigin(origin)) {
             return null;
         }
         var h = ex.getResponseHeaders();
@@ -549,8 +556,11 @@ public final class AdminHttpServer implements AutoCloseable {
     private boolean crossSite(HttpExchange ex) {
         var site = ex.getRequestHeaders().getFirst("Sec-Fetch-Site");
         if (site == null || site.equals("same-origin") || site.equals("none")) return false;
-        var origin = ex.getRequestHeaders().getFirst("Origin");
-        return origin == null || !corsOrigins.contains(origin);
+        return !listedOrigin(ex.getRequestHeaders().getFirst("Origin"));
+    }
+
+    private boolean listedOrigin(String origin) {
+        return origin != null && corsOrigins.contains(origin);
     }
 
     private static HttpError tooManyLogins(HttpExchange ex, long waitMillis) {
@@ -1046,7 +1056,13 @@ public final class AdminHttpServer implements AutoCloseable {
             return this;
         }
 
-        /** Runs requests on this executor; the default is a virtual thread per request, shut down by {@link AdminHttpServer#stop()}. */
+        /**
+         * Runs requests on this executor; the default is a virtual thread per request, shut down by
+         * {@link AdminHttpServer#stop()}. It must run each request on a thread of its own, not on the caller's: the
+         * server interrupts that thread when a client passes {@link #clientTimeout(Duration)}. A request counts
+         * against {@link #maxConcurrentRequests(int)} from the moment it is handed over, also while it waits in the
+         * executor's queue.
+         */
         public Builder executor(Executor executor) {
             this.executor = executor;
             return this;

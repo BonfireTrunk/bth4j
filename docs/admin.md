@@ -165,6 +165,7 @@ At least one user is required. A server runs once: `start()` after `stop()` thro
 | `addTrustedProxy(address)` | Names a reverse proxy in front of the server, as an address or a range, so that failed logins are counted per client and not per proxy. Call it once per proxy. See [Failed logins](#failed-logins). |
 | `addCorsOrigin(origin)` | Lets a browser app on another origin call the API with credentials. Call it once per origin. `*` and `null` are refused: the answers allow credentials, so every origin must be named, and `null` is the origin of any sandboxed page. |
 | `clientTimeout(duration)` | How long a client may take to send its request, and again to take the answer. The default is 10 seconds. A slower client loses its connection. The time the server spends on the store is not counted. |
+| `executor(Executor)` | Runs the requests. The default is a virtual thread per request. It must run each request on a thread of its own: the server interrupts that thread when a client passes `clientTimeout`. A request counts against `maxConcurrentRequests` from the moment it is handed over, also while it waits in the executor's queue. |
 | `maxConcurrentRequests(n)` | How many requests the server works on at once. The default is 64. The connection of a request past the limit is closed at once. |
 
 ### Roles
