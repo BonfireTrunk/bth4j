@@ -103,6 +103,11 @@ public final class RedisTaskStore implements FullStore {
     private final Map<String, Integer> queueIds = new ConcurrentHashMap<>();
     private final Map<String, Integer> typeIds = new ConcurrentHashMap<>();
 
+    /** Ids whose unreadable hash was logged already, so that a broken one does not log on every check. */
+    private final Set<String> warnedSchedules = ConcurrentHashMap.newKeySet();
+
+    private final Set<Integer> warnedRunners = ConcurrentHashMap.newKeySet();
+
     /** The last known type set a claim named; a runner passes the same set instance on every claim. */
     private volatile TypeSet lastTypeSet;
 
@@ -827,39 +832,77 @@ public final class RedisTaskStore implements FullStore {
     @Override
     public Map<String, Instant> nextFireTimes() {
         var result = new LinkedHashMap<String, Instant>();
-        guard(() -> entries(jedis.zrange(keys.cronDefinitions, 0, -1)))
+        guard(() -> entries(jedis.zrange(keys.cronDefinitions, 0, -1), true))
                 .forEach(r -> result.put(r.definition().scheduleId(), r.nextFireAt()));
         return result;
     }
 
+    /**
+     * A definition that cannot be read is left out and the call reads on behind it, so that unreadable ones can
+     * never fill the batch and hold back the readable ones.
+     */
     @Override
-    @SuppressWarnings("unchecked")
     public List<DueSchedule> dueSchedules(Instant upTo, int limit) {
         StoreArguments.requireLimit(limit);
         return guard(() -> {
-            var due = jedis.zrangeByScoreWithScores(keys.cron, "-inf", ms(upTo), 0, limit);
-            var hashes = new ArrayList<Response<Map<String, String>>>(due.size());
-            try (var pipeline = jedis.pipelined()) {
-                due.forEach(t -> hashes.add(pipeline.hgetAll(keys.cronDefinition(t.getElement()))));
-                pipeline.sync();
-            }
-            var out = new ArrayList<DueSchedule>(due.size());
-            for (var i = 0; i < due.size(); i++) {
-                var h = hashes.get(i).get();
-                // deleted between the two reads: CRON_DELETE removed the hash, the zset entry went with it
-                if (h.isEmpty()) continue;
-                var id = due.get(i).getElement();
-                out.add(new DueSchedule(
-                        id,
-                        Instant.ofEpochMilli((long) due.get(i).getScore()),
-                        definition(id, h),
-                        "1".equals(h.get(F_TRIGGERED))));
+            var out = new ArrayList<DueSchedule>();
+            var offset = 0;
+            while (out.size() < limit) {
+                var asked = limit - out.size();
+                var due = jedis.zrangeByScoreWithScores(keys.cron, "-inf", ms(upTo), offset, asked);
+                var hashes = new ArrayList<Response<Map<String, String>>>(due.size());
+                try (var pipeline = jedis.pipelined()) {
+                    due.forEach(t -> hashes.add(pipeline.hgetAll(keys.cronDefinition(t.getElement()))));
+                    pipeline.sync();
+                }
+                for (var i = 0; i < due.size(); i++) {
+                    var h = hashes.get(i).get();
+                    // deleted between the two reads: CRON_DELETE removed the hash, the zset entry went with it
+                    if (h.isEmpty()) continue;
+                    var id = due.get(i).getElement();
+                    try {
+                        out.add(new DueSchedule(
+                                id,
+                                Instant.ofEpochMilli((long) due.get(i).getScore()),
+                                definition(id, h),
+                                "1".equals(h.get(F_TRIGGERED))));
+                    } catch (UnreadableSchedule e) {
+                        warnOnce(id);
+                    }
+                }
+                if (due.size() < asked) break;
+                offset += due.size();
             }
             return out;
         });
     }
 
+    private void warnOnce(String scheduleId) {
+        if (warnedSchedules.add(scheduleId)) {
+            log.warn("Schedule {} has a stored value that cannot be read and is left out", scheduleId);
+        }
+    }
+
+    /**
+     * A definition hash with a value that cannot be read. Not a {@link TaskStoreException}: the store answered,
+     * one record in it is damaged. The message names the id, never the value, which may be anything.
+     */
+    private static final class UnreadableSchedule extends IllegalStateException {
+        UnreadableSchedule(String id) {
+            super("Schedule " + id + " has a stored value that cannot be read");
+        }
+    }
+
+    /** @throws UnreadableSchedule if a stored value cannot be read */
     private static StoredSchedule definition(String id, Map<String, String> d) {
+        try {
+            return readDefinition(id, d);
+        } catch (RuntimeException e) {
+            throw new UnreadableSchedule(id);
+        }
+    }
+
+    private static StoredSchedule readDefinition(String id, Map<String, String> d) {
         return new StoredSchedule(
                 id,
                 Integer.parseInt(d.get(F_TYPE)),
@@ -916,7 +959,13 @@ public final class RedisTaskStore implements FullStore {
             if (holder == null) return Optional.empty();
             if (holder.equals(named)) return Optional.empty();
             named = holder;
-            var record = task(Long.parseLong(holder));
+            long holderId;
+            try {
+                holderId = Long.parseLong(holder);
+            } catch (NumberFormatException e) {
+                return Optional.empty();
+            }
+            var record = task(holderId);
             if (record.isPresent() && holdsKey(record.get(), key)) return record;
         }
         return Optional.empty();
@@ -1193,8 +1242,7 @@ public final class RedisTaskStore implements FullStore {
     public void pauseQueue(int queueId, boolean paused) {
         guard(() -> {
             if (paused) {
-                if (!jedis.hvals(keys.registry("queue")).contains(String.valueOf(queueId))) return;
-                jedis.sadd(keys.paused, String.valueOf(queueId));
+                scripts.run(RedisScripts.PAUSE_QUEUE, List.of(String.valueOf(queueId)));
             } else {
                 jedis.srem(keys.paused, String.valueOf(queueId));
             }
@@ -1245,15 +1293,21 @@ public final class RedisTaskStore implements FullStore {
                 if (h.isEmpty()) {
                     continue;
                 }
-                out.add(new RunnerRecord(
-                        ids.get(i),
-                        h.getOrDefault(F_LABEL, ""),
-                        Instant.ofEpochMilli(Long.parseLong(h.get(F_STARTED))),
-                        Instant.ofEpochMilli(Long.parseLong(h.get(F_SEEN))),
-                        Integer.parseInt(h.getOrDefault(F_RUNNING, "0")),
-                        "1".equals(h.get(F_ACCEPTING)),
-                        runnerIds(h.get(F_QUEUES)),
-                        runnerIds(h.get(F_TYPES))));
+                try {
+                    out.add(new RunnerRecord(
+                            ids.get(i),
+                            h.getOrDefault(F_LABEL, ""),
+                            Instant.ofEpochMilli(Long.parseLong(h.get(F_STARTED))),
+                            Instant.ofEpochMilli(Long.parseLong(h.get(F_SEEN))),
+                            Integer.parseInt(h.getOrDefault(F_RUNNING, "0")),
+                            "1".equals(h.get(F_ACCEPTING)),
+                            runnerIds(h.get(F_QUEUES)),
+                            runnerIds(h.get(F_TYPES))));
+                } catch (RuntimeException e) {
+                    if (warnedRunners.add(ids.get(i))) {
+                        log.warn("Runner {} has a stored value that cannot be read and is left out", ids.get(i));
+                    }
+                }
             }
             return out;
         });
@@ -1280,7 +1334,7 @@ public final class RedisTaskStore implements FullStore {
                 var ids = jedis.zrange(
                         keys.cronDefinitions,
                         ZRangeParams.zrangeByLexParams(from, "+").limit(0, asked));
-                page.addAll(entries(ids));
+                page.addAll(entries(ids, true));
                 if (ids.size() < asked) break;
                 from = "(" + ids.getLast();
             }
@@ -1291,15 +1345,27 @@ public final class RedisTaskStore implements FullStore {
     @Override
     public List<ScheduleEntry> upcomingSchedules(int limit) {
         StoreArguments.requireLimit(limit);
-        return guard(() -> entries(jedis.zrange(keys.cron, 0, limit - 1L)));
+        return guard(() -> {
+            var page = new ArrayList<ScheduleEntry>();
+            var offset = 0L;
+            while (page.size() < limit) {
+                var asked = limit - page.size();
+                var ids = jedis.zrange(keys.cron, offset, offset + asked - 1);
+                page.addAll(entries(ids, true));
+                if (ids.size() < asked) break;
+                offset += ids.size();
+            }
+            return page;
+        });
     }
 
     @Override
     public Optional<ScheduleEntry> schedule(String scheduleId) {
-        return guard(() -> entries(List.of(scheduleId)).stream().findFirst());
+        return guard(() -> entries(List.of(scheduleId), false).stream().findFirst());
     }
 
-    private List<ScheduleEntry> entries(List<String> ids) {
+    /** @param skipUnreadable leave out a definition with a stored value that cannot be read instead of throwing */
+    private List<ScheduleEntry> entries(List<String> ids, boolean skipUnreadable) {
         var hashes = new ArrayList<Response<Map<String, String>>>(ids.size());
         try (var pipeline = jedis.pipelined()) {
             ids.forEach(id -> hashes.add(pipeline.hgetAll(keys.cronDefinition(id))));
@@ -1308,12 +1374,24 @@ public final class RedisTaskStore implements FullStore {
         var out = new ArrayList<ScheduleEntry>(ids.size());
         for (var i = 0; i < ids.size(); i++) {
             var h = hashes.get(i).get();
-            if (!h.isEmpty()) {
-                out.add(new ScheduleEntry(
-                        definition(ids.get(i), h), Instant.ofEpochMilli(Long.parseLong(h.get(F_NEXT)))));
+            if (h.isEmpty()) continue;
+            try {
+                out.add(entry(ids.get(i), h));
+            } catch (UnreadableSchedule e) {
+                if (!skipUnreadable) throw e;
+                warnOnce(ids.get(i));
             }
         }
         return out;
+    }
+
+    private static ScheduleEntry entry(String id, Map<String, String> h) {
+        var definition = definition(id, h);
+        try {
+            return new ScheduleEntry(definition, Instant.ofEpochMilli(Long.parseLong(h.get(F_NEXT))));
+        } catch (NumberFormatException e) {
+            throw new UnreadableSchedule(id);
+        }
     }
 
     @Override

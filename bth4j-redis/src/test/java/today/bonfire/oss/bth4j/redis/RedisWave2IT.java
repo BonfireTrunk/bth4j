@@ -931,4 +931,99 @@ class RedisWave2IT {
         assertThat(counts().scheduled()).isEqualTo(1);
         assertThat(store.nextFireTimes()).containsEntry("s", next2);
     }
+
+    // ---- unreadable stored values --------------------------------------------------------------------
+
+    private void corruptSchedule(String id) {
+        jedis.hset(keys.cronDefinition(id), Keys.F_TYPE, "not-a-number");
+    }
+
+    @Test
+    void dueSchedulesLeaveOutAnUnreadableDefinition() {
+        var fire = Instant.now().minusSeconds(60).truncatedTo(ChronoUnit.MILLIS);
+        store.putSchedule(cron("a"), fire, fire);
+        store.putSchedule(cron("b"), fire.plusSeconds(1), fire.plusSeconds(1));
+        store.putSchedule(cron("c"), fire.plusSeconds(2), fire.plusSeconds(2));
+        corruptSchedule("b");
+
+        assertThat(store.dueSchedules(Instant.now(), 10))
+                .extracting(DueSchedule::scheduleId)
+                .containsExactly("a", "c");
+    }
+
+    @Test
+    void dueSchedulesReadOnPastMoreUnreadableDefinitionsThanTheLimit() {
+        var fire = Instant.now().minusSeconds(60).truncatedTo(ChronoUnit.MILLIS);
+        for (var i = 0; i < 5; i++) {
+            store.putSchedule(cron("bad" + i), fire.plusSeconds(i), fire.plusSeconds(i));
+            corruptSchedule("bad" + i);
+        }
+        store.putSchedule(cron("good1"), fire.plusSeconds(10), fire.plusSeconds(10));
+        store.putSchedule(cron("good2"), fire.plusSeconds(11), fire.plusSeconds(11));
+        store.putSchedule(cron("good3"), fire.plusSeconds(12), fire.plusSeconds(12));
+
+        assertThat(store.dueSchedules(Instant.now(), 2))
+                .extracting(DueSchedule::scheduleId)
+                .containsExactly("good1", "good2");
+    }
+
+    @Test
+    void scheduleListingsLeaveOutAnUnreadableDefinitionAndStillFillThePage() {
+        var fire = Instant.now().plusSeconds(60).truncatedTo(ChronoUnit.MILLIS);
+        store.putSchedule(cron("a"), fire, fire);
+        store.putSchedule(cron("b"), fire.plusSeconds(1), fire.plusSeconds(1));
+        store.putSchedule(cron("c"), fire.plusSeconds(2), fire.plusSeconds(2));
+        store.putSchedule(cron("d"), fire.plusSeconds(3), fire.plusSeconds(3));
+        corruptSchedule("a");
+        corruptSchedule("b");
+
+        assertThat(store.schedules(null, 2))
+                .extracting(e -> e.definition().scheduleId())
+                .containsExactly("c", "d");
+        assertThat(store.upcomingSchedules(2))
+                .extracting(e -> e.definition().scheduleId())
+                .containsExactly("c", "d");
+        assertThat(store.nextFireTimes()).containsOnlyKeys("c", "d");
+    }
+
+    @Test
+    void aSingleUnreadableDefinitionStillFailsWithoutTheStoredValueInTheMessage() {
+        var fire = Instant.now().plusSeconds(60).truncatedTo(ChronoUnit.MILLIS);
+        store.putSchedule(cron("a"), fire, fire);
+        corruptSchedule("a");
+
+        assertThatThrownBy(() -> store.schedule("a"))
+                .isInstanceOf(IllegalStateException.class)
+                .isNotInstanceOf(TaskStoreException.class)
+                .hasMessage("Schedule a has a stored value that cannot be read");
+    }
+
+    @Test
+    void runnersLeaveOutAnUnreadableRunner() {
+        var a = store.allocateRunnerId("a", Set.of(), Set.of());
+        var b = store.allocateRunnerId("b", Set.of(), Set.of());
+        var c = store.allocateRunnerId("c", Set.of(), Set.of());
+        jedis.hset(keys.runner(b), Keys.F_STARTED, "not-a-number");
+
+        assertThat(store.runners()).extracting(RunnerRecord::id).containsExactly(a, c);
+    }
+
+    @Test
+    void taskByKeyAnswersEmptyForAHolderThatIsNotANumber() {
+        jedis.set(keys.uniqueKey("k"), "not-a-number");
+
+        assertThat(store.taskByKey("k")).isEmpty();
+    }
+
+    @Test
+    void pauseQueueOnlyPausesRegisteredQueues() {
+        var other = store.queueId("other");
+
+        store.pauseQueue(other, true);
+        store.pauseQueue(0, true);
+        store.pauseQueue(-1, true);
+        store.pauseQueue(other + 1, true);
+
+        assertThat(jedis.smembers(keys.paused)).containsExactly(String.valueOf(other));
+    }
 }
