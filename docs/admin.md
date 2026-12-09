@@ -163,7 +163,10 @@ At least one user is required. A server runs once: `start()` after `stop()` thro
 | `https(SSLContext)` | Makes the server speak HTTPS and marks the cookie `Secure`. |
 | `secureCookie(true)` | Marks the cookie `Secure` when the server itself speaks plain HTTP. |
 | `addTrustedProxy(address)` | Names a reverse proxy in front of the server, as an address or a range, so that failed logins are counted per client and not per proxy. Call it once per proxy. See [Failed logins](#failed-logins). |
-| `addCorsOrigin(origin)` | Lets a browser app on another origin call the API with credentials. Call it once per origin. |
+| `addCorsOrigin(origin)` | Lets a browser app on another origin call the API with credentials. Call it once per origin. `*` and `null` are refused: the answers allow credentials, so every origin must be named, and `null` is the origin of any sandboxed page. |
+| `clientTimeout(duration)` | How long a client may take to send its request, and again to take the answer. The default is 10 seconds. A slower client loses its connection. The time the server spends on the store is not counted. |
+| `executor(Executor)` | Runs the requests. The default is a virtual thread per request. It must run each request on a thread of its own: the server interrupts that thread when a client passes `clientTimeout`. A request counts against `maxConcurrentRequests` from the moment it is handed over, also while it waits in the executor's queue. |
+| `maxConcurrentRequests(n)` | How many requests the server works on at once. The default is 64. The connection of a request past the limit is closed at once. |
 
 ### Roles
 
@@ -197,6 +200,8 @@ Pass the password from the environment or a secret store, as the example above d
 ### Signing in and sessions
 
 A client signs in with `POST /api/v1/session` and `{"user", "password"}`. The reply sets the `bth4j_session` cookie and carries a CSRF token. The client sends the token as `X-CSRF-Token` on every POST and DELETE. `GET /api/v1/me` returns the token again, so a second browser tab that shares the cookie can ask for it.
+
+Every request with a body, the sign-in included, sends it as JSON with `Content-Type: application/json`; other types answer 415. A browser marks a sign-in sent from a page on another site (`Sec-Fetch-Site: cross-site` or `same-site`); the server refuses it with 403 unless the page's origin was added with `addCorsOrigin`. Clients that are not browsers send no such header and are not affected.
 
 ```mermaid
 sequenceDiagram
@@ -338,9 +343,10 @@ Viewers may read, and admins may also change (see [Roles](#roles)).
 | Status | When |
 |---|---|
 | 400 | A missing or unknown `state` on the tasks list. A `limit` below 1 or that is not a number on the tasks list, the schedules list and the upcoming schedules. A malformed `cursor`. An unknown queue name in the tasks filter. A missing or blank by-key key, or one over 256 characters. |
-| 403 | A viewer sent a mutation. |
+| 403 | A viewer sent a mutation. A missing or wrong `X-CSRF-Token`. A sign-in sent by a page on another site whose origin is not added with `addCorsOrigin`. |
 | 404 | An unknown id. An unknown queue name on pause and resume. No task holds the key on a by-key read or cancel. A retry, cancel or delete of a task that does not exist, and a pause, resume, trigger or delete of a schedule that does not exist, answers `{"code":"NOT_FOUND", ...}`. |
 | 409 | A retry, cancel or delete the task's revision or state refuses, and a schedule action whose revision is not the schedule's current one, with a `code` that says which, as listed below. |
+| 415 | A request body sent without `Content-Type: application/json`. |
 | 422 | A task whose stored value cannot be read, with `code: "UNREADABLE_TASK"`. |
 | 429 | Too many failed logins from one address or for one user name. |
 
@@ -362,7 +368,7 @@ On the wire an empty or missing `queue` on `GET /api/v1/tasks` still lists every
 | TLS in the server | Set `https(SSLContext)`. It also marks the cookie `Secure`. |
 | A TLS-terminating proxy in front | The server itself speaks plain HTTP, so set `secureCookie(true)` to mark the cookie `Secure`. Also call `addTrustedProxy`, so that [failed logins](#failed-logins) are counted per client. |
 | A browser app on another origin calls the API | Call `addCorsOrigin("https://dashboard.example.com")`. It lets that app call the API with credentials, and read the `Date` header of the answers (`Access-Control-Expose-Headers: Date`), which the dashboard uses to follow the server's clock. |
-| The server is reachable from other machines | Put a reverse proxy with request timeouts and a connection limit in front, or set the limits of the JDK's HTTP server yourself. The server runs on `com.sun.net.httpserver`, which by default waits for a request without a time limit and accepts any number of connections, so a client that sends its request very slowly on many connections can use up the file descriptors of the process, which the runner's store connections need too. The JVM options are `-Dsun.net.httpserver.maxReqTime=<ms>`, `-Dsun.net.httpserver.maxRspTime=<ms>` and `-Djdk.httpserver.maxConnections=<n>`. The JDK reads them once, when its server is first used. |
+| The server is reachable from other machines | The server limits slow clients itself: a client has `clientTimeout` (10 seconds) to send its request and again to take the answer, and the server works on at most `maxConcurrentRequests` (64) requests at once. It does not limit how many connections are open, so on a public network still put a reverse proxy with a connection limit in front, or set `-Djdk.httpserver.maxConnections=<n>`, which the JDK reads once, when its server is first used. Every connection uses a file descriptor of the process, which the runner's store connections need too. |
 
 ## The dashboard
 

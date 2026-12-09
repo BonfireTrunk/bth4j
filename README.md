@@ -73,17 +73,17 @@ Add `bth4j-core` and one store module. Add `bth4j-testing` for tests.
 <dependency>
     <groupId>today.bonfire.oss</groupId>
     <artifactId>bth4j-core</artifactId>
-    <version>5.0.1</version>
+    <version>5.0.2</version>
 </dependency>
 <dependency>
     <groupId>today.bonfire.oss</groupId>
     <artifactId>bth4j-redis</artifactId>       <!-- or bth4j-postgres or bth4j-sqlite -->
-    <version>5.0.1</version>
+    <version>5.0.2</version>
 </dependency>
 <dependency>
     <groupId>today.bonfire.oss</groupId>
     <artifactId>bth4j-testing</artifactId>
-    <version>5.0.1</version>
+    <version>5.0.2</version>
     <scope>test</scope>
 </dependency>
 ```
@@ -94,12 +94,12 @@ The metrics and the admin HTTP server are separate modules. Add them when you us
 <dependency>
     <groupId>today.bonfire.oss</groupId>
     <artifactId>bth4j-micrometer</artifactId>
-    <version>5.0.1</version>
+    <version>5.0.2</version>
 </dependency>
 <dependency>
     <groupId>today.bonfire.oss</groupId>
     <artifactId>bth4j-admin-http</artifactId>
-    <version>5.0.1</version>
+    <version>5.0.2</version>
 </dependency>
 ```
 

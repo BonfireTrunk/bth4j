@@ -45,6 +45,7 @@ final class FakeAdminOps implements AdminOps {
     volatile RunnerHealth health;
     volatile RuntimeException failure;
     volatile RuntimeException queueFailure;
+    volatile Duration healthDelay = Duration.ZERO;
 
     static TaskView task(long id, int revision, TaskState state, String queue, String encodedPayload) {
         return TaskView.builder()
@@ -233,6 +234,14 @@ final class FakeAdminOps implements AdminOps {
 
     @Override
     public Optional<RunnerHealth> health() {
+        if (!healthDelay.isZero()) {
+            try {
+                Thread.sleep(healthDelay);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new IllegalStateException("health was interrupted", e);
+            }
+        }
         return Optional.ofNullable(health);
     }
 

@@ -5,6 +5,29 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [5.0.2] - 2026-12-09
+
+### Added
+
+- Admin HTTP: `AdminHttpServer.Builder.clientTimeout(Duration)` and `maxConcurrentRequests(int)`. A client has 10 seconds by default to send its request, and again to take the answer, or it loses its connection; the time the server spends on the store is not counted. The server works on at most 64 requests at once by default and closes the connection of a request past that. Before, the JDK server waited for a request without a time limit on a virtual thread per connection, so a client that sent its request very slowly on many connections could hold threads and connections without bound.
+
+### Fixed
+
+- Redis: one schedule definition with a field that cannot be read (a hash edited by hand or damaged) stopped every recurring schedule: the check for due schedules failed on it in every round, before the runner could set it aside. The store now leaves such a definition out of the due check, the schedule listings and `nextFireTimes()` and reads on behind it, and logs one warning per schedule id. `schedule(id)` of that definition fails with an `IllegalStateException` that names the id but not the value.
+- Redis: one runner record that cannot be read made `runners()` fail, so the admin overview and runners pages answered 500. It is now left out, with one warning per runner id.
+- Redis: `taskByKey` answers empty when the key's holder is not a task id, instead of failing.
+- Redis: `pauseQueue` checks that the queue is registered and pauses it in one script, instead of reading every registered queue into the client first.
+
+### Security
+
+- Admin HTTP: a request body must be sent with `Content-Type: application/json`, the sign-in included; other types answer 415. A sign-in that a browser marks as sent from a page on another site (`Sec-Fetch-Site`) is refused with 403 unless its origin was added with `addCorsOrigin`. The dashboard already sent JSON. A script or tool that posts a body without the header must add it.
+- Admin HTTP: `addCorsOrigin` refuses `*` and `null` with a `TaskConfigurationException`. `null` is the origin of any sandboxed page, and the answers allow credentials, so a listed `null` let such a page call the API as the signed-in user. `*` never matched a request.
+- Admin HTTP: every answer carries `Referrer-Policy: no-referrer`.
+
+### Changed
+
+- `bth4j-core` no longer depends on commons-lang3; its runtime dependencies are cron-utils and slf4j-api. An application that used commons-lang3 only through bth4j declares it itself.
+
 ## [5.0.1] - 2026-12-04
 
 ### Changed

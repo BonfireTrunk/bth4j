@@ -1273,6 +1273,18 @@ final class RedisScripts {
             """;
 
     /**
+     * ARGV: queue id. Adds the id to the {@code paused} set only when a queue was registered under it, that is
+     * when it lies between 1 and the queue id counter, since registry entries are never removed. Returns 1 when
+     * the id was a registered queue and 0 when not.
+     */
+    static final String PAUSE_QUEUE = PRELUDE + """
+            local id = tonumber(ARGV[2])
+            if id < 1 or id > tonumber(redis.call('GET', P .. 'seq:queue') or '0') then return 0 end
+            redis.call('SADD', P .. 'paused', ARGV[2])
+            return 1
+            """;
+
+    /**
      * ARGV: schedule id, revision or ''. A paused definition leaves the {@code cron} zset; its next fire stays in
      * the hash and returns to the zset on resume. Keeps the revision. Returns APPLIED, NOT_FOUND or STALE.
      */

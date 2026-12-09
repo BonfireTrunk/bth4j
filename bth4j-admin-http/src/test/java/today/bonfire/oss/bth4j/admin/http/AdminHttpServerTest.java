@@ -126,8 +126,13 @@ class AdminHttpServerTest {
         if (login != null) {
             req.header("Cookie", login.cookie());
         }
+        var typed = false;
         for (var i = 0; i < headers.length; i += 2) {
             req.header(headers[i], headers[i + 1]);
+            typed |= headers[i].equalsIgnoreCase("Content-Type");
+        }
+        if (body != null && !typed) {
+            req.header("Content-Type", "application/json");
         }
         return http.send(req.build(), HttpResponse.BodyHandlers.ofString());
     }
@@ -538,6 +543,7 @@ class AdminHttpServerTest {
 
         var login = https.send(
                 HttpRequest.newBuilder(URI.create(base))
+                        .header("Content-Type", "application/json")
                         .POST(HttpRequest.BodyPublishers.ofString(
                                 Json.write(Map.of("user", "alice", "password", "s3cret"))))
                         .build(),
@@ -2118,5 +2124,235 @@ class AdminHttpServerTest {
                 Instant.parse("2026-02-01T00:00:00Z"),
                 3,
                 Duration.ofMinutes(10));
+    }
+
+    // ---- request rules of 5.0.2 -------------------------------------------------------------------------
+
+    @Test
+    void aSignInBodyThatIsNotSentAsJsonIsRefused() throws Exception {
+        start();
+        var jsonText = "{\"user\":\"alice\",\"password\":\"s3cret\",\"x\":\"=\"}\r\n";
+
+        for (var type : List.of("text/plain", "application/x-www-form-urlencoded", "multipart/form-data; boundary=x")) {
+            var res = send("POST", "/api/v1/session", null, jsonText, "Content-Type", type);
+            assertThat(res.statusCode()).as(type).isEqualTo(415);
+            assertThat(res.headers().firstValue("Set-Cookie")).as(type).isEmpty();
+        }
+        assertThat(send("POST", "/api/v1/session", null, jsonText, "Content-Type", "Application/JSON; charset=utf-8")
+                        .statusCode())
+                .isEqualTo(200);
+    }
+
+    @Test
+    void aBodyWithoutAJsonContentTypeIsRefusedOnEveryRouteThatReadsOne() throws Exception {
+        start();
+        var admin = admin();
+        ops.schedules.add(schedule("nightly"));
+
+        var res = send(
+                "POST",
+                "/api/v1/schedules/nightly/pause",
+                admin,
+                "{\"revision\":\"5\"}",
+                "X-CSRF-Token",
+                admin.csrf(),
+                "Content-Type",
+                "text/plain");
+
+        assertThat(res.statusCode()).isEqualTo(415);
+        assertThat(json(res))
+                .containsEntry("error", "the request body must be JSON, sent with Content-Type: application/json");
+        assertThat(ops.calls).noneMatch(c -> c.startsWith("pauseSchedule"));
+    }
+
+    @Test
+    void aSignInThatABrowserMarksAsFromAnotherSiteIsRefusedUnlessItsOriginIsListed() throws Exception {
+        start(builder().addCorsOrigin("https://dashboard.example.com"));
+        var body = Json.write(Map.of("user", "alice", "password", "s3cret"));
+
+        var crossSite = send(
+                "POST",
+                "/api/v1/session",
+                null,
+                body,
+                "Sec-Fetch-Site",
+                "cross-site",
+                "Origin",
+                "https://evil.example");
+        assertThat(crossSite.statusCode()).isEqualTo(403);
+        assertThat(crossSite.headers().firstValue("Set-Cookie")).isEmpty();
+        assertThat(send(
+                                "POST",
+                                "/api/v1/session",
+                                null,
+                                body,
+                                "Sec-Fetch-Site",
+                                "same-site",
+                                "Origin",
+                                "https://other.example.com")
+                        .statusCode())
+                .isEqualTo(403);
+        assertThat(send("POST", "/api/v1/session", null, body, "Sec-Fetch-Site", "cross-site")
+                        .statusCode())
+                .isEqualTo(403);
+
+        assertThat(send(
+                                "POST",
+                                "/api/v1/session",
+                                null,
+                                body,
+                                "Sec-Fetch-Site",
+                                "same-site",
+                                "Origin",
+                                "https://dashboard.example.com")
+                        .statusCode())
+                .isEqualTo(200);
+        assertThat(send("POST", "/api/v1/session", null, body, "Sec-Fetch-Site", "same-origin")
+                        .statusCode())
+                .isEqualTo(200);
+        assertThat(send("POST", "/api/v1/session", null, body, "Sec-Fetch-Site", "none")
+                        .statusCode())
+                .isEqualTo(200);
+        assertThat(rawLogin("alice", "s3cret").statusCode()).isEqualTo(200);
+    }
+
+    @Test
+    void aWildcardOrNullCorsOriginIsRefused() {
+        for (var bad : List.of("*", "null", " NULL ", " * ")) {
+            assertThatThrownBy(() -> builder().addCorsOrigin(bad))
+                    .as(bad)
+                    .isInstanceOf(TaskConfigurationException.class)
+                    .hasMessage(
+                            "origin must name one site, such as https://admin.example.com; * and null are not allowed");
+        }
+    }
+
+    @Test
+    void everyAnswerAsksTheBrowserToSendNoReferrer() throws Exception {
+        var dir = Files.createDirectories(tmp.resolve("site"));
+        Files.writeString(dir.resolve("index.html"), "<html>home</html>");
+        start(builder().staticDir(dir));
+
+        assertThat(get("/api/v1/me", null).headers().firstValue("Referrer-Policy"))
+                .contains("no-referrer");
+        assertThat(get("/", null).headers().firstValue("Referrer-Policy")).contains("no-referrer");
+    }
+
+    @Test
+    void clientTimeoutAndMaxConcurrentRequestsMustBePositive() {
+        for (var bad : new Duration[] {null, Duration.ZERO, Duration.ofSeconds(-1)}) {
+            assertThatThrownBy(() -> builder().clientTimeout(bad).build())
+                    .as("%s", bad)
+                    .isInstanceOf(TaskConfigurationException.class)
+                    .hasMessage("clientTimeout must be positive");
+        }
+        assertThatThrownBy(() -> builder().maxConcurrentRequests(0).build())
+                .isInstanceOf(TaskConfigurationException.class)
+                .hasMessage("maxConcurrentRequests must be at least 1");
+    }
+
+    @Test
+    void aClientThatSendsItsBodyTooSlowlyLosesItsConnection() throws Exception {
+        start(builder().clientTimeout(Duration.ofMillis(300)));
+
+        try (var socket = new Socket("127.0.0.1", server.port())) {
+            socket.setSoTimeout(5_000);
+            socket.getOutputStream()
+                    .write(("POST /api/v1/session HTTP/1.1\r\nHost: x\r\nContent-Type: application/json\r\n"
+                                    + "Content-Length: 50\r\n\r\n{\"us")
+                            .getBytes(StandardCharsets.US_ASCII));
+            var started = System.nanoTime();
+
+            assertThat(readUntilClosed(socket)).isEmpty();
+            assertThat(Duration.ofNanos(System.nanoTime() - started)).isLessThan(Duration.ofSeconds(4));
+        }
+        assertThat(rawLogin("alice", "s3cret").statusCode()).isEqualTo(200);
+    }
+
+    @Test
+    void aClientThatNeverFinishesItsHeadersLosesItsConnection() throws Exception {
+        start(builder().clientTimeout(Duration.ofMillis(300)));
+
+        try (var socket = new Socket("127.0.0.1", server.port())) {
+            socket.setSoTimeout(5_000);
+            socket.getOutputStream()
+                    .write("GET /api/v1/me HTTP/1.1\r\nHost: x\r\n".getBytes(StandardCharsets.US_ASCII));
+            var started = System.nanoTime();
+
+            assertThat(readUntilClosed(socket)).isEmpty();
+            assertThat(Duration.ofNanos(System.nanoTime() - started)).isLessThan(Duration.ofSeconds(4));
+        }
+    }
+
+    @Test
+    void aClientThatDoesNotTakeTheAnswerLosesItsConnection() throws Exception {
+        var dir = Files.createDirectories(tmp.resolve("site"));
+        var size = 32 * 1024 * 1024;
+        Files.write(dir.resolve("big.js"), new byte[size]);
+        start(builder().staticDir(dir).clientTimeout(Duration.ofMillis(300)));
+
+        try (var socket = new Socket()) {
+            socket.setReceiveBufferSize(4096);
+            socket.connect(new java.net.InetSocketAddress("127.0.0.1", server.port()));
+            socket.setSoTimeout(5_000);
+            socket.getOutputStream()
+                    .write("GET /big.js HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n"
+                            .getBytes(StandardCharsets.US_ASCII));
+            Thread.sleep(1_000);
+
+            long received = 0;
+            try (var in = socket.getInputStream()) {
+                var buffer = new byte[65536];
+                for (int n; (n = in.read(buffer)) >= 0; ) received += n;
+            } catch (java.net.SocketException reset) {
+                // a reset is a cut connection too
+            }
+            assertThat(received).isLessThan(size);
+        }
+        assertThat(get("/api/v1/me", null).statusCode()).isEqualTo(401);
+    }
+
+    @Test
+    void aStoreCallLongerThanTheClientTimeoutIsNotCut() throws Exception {
+        start(builder().clientTimeout(Duration.ofMillis(200)));
+        var viewer = viewer();
+        ops.healthDelay = Duration.ofMillis(800);
+
+        var res = get("/api/v1/health", viewer);
+
+        assertThat(res.statusCode()).isEqualTo(204);
+    }
+
+    @Test
+    void requestsPastTheConcurrencyLimitAreRefusedUntilASlotFrees() throws Exception {
+        start(builder().clientTimeout(Duration.ofSeconds(1)).maxConcurrentRequests(1));
+
+        try (var holder = new Socket("127.0.0.1", server.port())) {
+            holder.getOutputStream()
+                    .write("GET /api/v1/me HTTP/1.1\r\nHost: x\r\n".getBytes(StandardCharsets.US_ASCII));
+            Thread.sleep(100);
+
+            assertThatThrownBy(() -> get("/api/v1/me", null)).isInstanceOf(IOException.class);
+        }
+        var deadline = System.nanoTime() + Duration.ofSeconds(5).toNanos();
+        HttpResponse<String> res = null;
+        while (res == null && System.nanoTime() < deadline) {
+            try {
+                res = get("/api/v1/me", null);
+            } catch (IOException refused) {
+                Thread.sleep(50);
+            }
+        }
+        assertThat(res).isNotNull();
+        assertThat(res.statusCode()).isEqualTo(401);
+    }
+
+    /** @return what the server sent before it closed the connection */
+    private static String readUntilClosed(Socket socket) throws IOException {
+        try {
+            return new String(socket.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+        } catch (java.net.SocketException reset) {
+            return "";
+        }
     }
 }

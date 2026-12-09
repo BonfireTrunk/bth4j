@@ -1,6 +1,5 @@
 package today.bonfire.oss.bth4j;
 
-import org.apache.commons.lang3.StringUtils;
 import today.bonfire.oss.bth4j.exceptions.TaskValidationException;
 
 /**
@@ -32,6 +31,6 @@ final class StoredText {
 
     /** @return the text with every U+0000 replaced by U+FFFD; null stays null */
     static String clean(String text) {
-        return storable(text) ? text : StringUtils.replaceChars(text, NUL, REPLACEMENT);
+        return storable(text) ? text : text.replace(NUL, REPLACEMENT);
     }
 }
